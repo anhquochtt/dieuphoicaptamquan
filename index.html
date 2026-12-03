@@ -346,6 +346,7 @@ nav button{padding:8px 4px;font-size:.78rem;white-space:nowrap}
 .lg input{margin-bottom:12px;text-align:center;font-size:1rem;letter-spacing:1px}
 .lg button.cta{width:100%;padding:14px;border-radius:99px;background:var(--primary-orange);font-size:1rem;margin-top:8px;box-shadow:0 8px 20px rgba(255,107,0,0.25)}
 nav{overflow-x:auto;scrollbar-width:none}nav::-webkit-scrollbar{display:none}nav button{flex:1 0 auto;padding:8px 10px}
+.pbar{height:6px;border-radius:99px;background:#F1F5F9;overflow:hidden;margin-top:6px}.pbar i{display:block;height:100%;border-radius:99px}
 </style></head><body>
 <main id="app"></main><div id="modal"></div><div id="toast"></div>
 <script>
@@ -356,12 +357,22 @@ const STE=[ST[0],'Trực ban',...ST.slice(1)];
 const DUTY={CH:'Chỉ huy',TB:'Trực ban',TC:'Trực chiến'};
 const KIND={CB:'Cán bộ',CH:'Chỉ huy',TR:'Trưởng CA',QT:'Quản trị'};
 const TEAM0='A';
-let S={code:'',pin:'',me:null,data:null,view:'board',timer:null,areas:[],areasOk:false,filter:'',group:'duty',locked:[],ovDay:'',phones:{},sw:{incoming:[],mine:[],notices:[],can_cancel:false},seen:{},q:'',mySched:[],people:[],autoTb:{}};
+let S={code:'',pin:'',me:null,data:null,view:'board',timer:null,areas:[],areasOk:false,filter:'',group:'duty',locked:[],ovDay:'',phones:{},sw:{incoming:[],mine:[],notices:[],can_cancel:false},seen:{},q:'',mySched:[],people:[],autoTb:{},keep:false};
 
 const $=s=>document.querySelector(s), app=$('#app');
 const esc=t=>String(t==null?'':t).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmt=d=>d?d.split('-').reverse().join('/'):'';
 const when=a=>a?new Date(a).toLocaleString('vi-VN',{hour:'2-digit',minute:'2-digit'}):'';
+// Chỉ huy (nhiệm vụ CH) và loại CH/TR không bị tính vào số "chưa khai báo"
+const exempt=r=>!!r&&(r.duty==='CH'||r.kind==='CH'||r.kind==='TR');
+// Giữ đăng nhập 12 giờ (lưu trong trình duyệt, tự hết hạn)
+const KEEPK='dpq_keep',KEEPMS=12*3600*1000;
+function saveKeep(){try{localStorage.setItem(KEEPK,JSON.stringify({c:S.code,p:S.pin,t:Date.now()+KEEPMS}))}catch(e){}}
+function clearKeep(){try{localStorage.removeItem(KEEPK)}catch(e){}}
+function loadKeep(){try{const o=JSON.parse(localStorage.getItem(KEEPK)||'null');if(o&&o.c&&o.p&&o.t>Date.now())return o}catch(e){}clearKeep();return null}
+// Đường link của trang để gắn vào tin nhắc
+function siteUrl(){try{return location.protocol==='file:'?'':location.origin+location.pathname.replace(/index\.html$/,'')}catch(e){return ''}}
+const lnk=()=>{const u=siteUrl();return u?'\nMở bảng: '+u:''};
 
 const SCOL={
   'Sẵn sàng':'#10B981','Trực ban':'#0D9488','Tuần tra':'#2563EB','Tiếp công dân':'#7C3AED',
@@ -437,6 +448,8 @@ function viewLogin(msg){
       <input id="c" autocapitalize="characters" autocomplete="username" placeholder="Ví dụ: CB07" onkeydown="if(event.key==='Enter')$('#p').focus()">
       <label class="mut" style="margin-top:10px;display:block">Mã PIN 4 số</label>
       <input id="p" type="password" inputmode="numeric" maxlength="4" autocomplete="current-password" placeholder="••••" onkeydown="if(event.key==='Enter')doLogin()">
+      <label style="display:flex;align-items:center;gap:8px;margin-top:12px;font-size:.82rem;color:var(--text-secondary);font-weight:600"><input id="keep" type="checkbox" checked style="width:auto;margin:0;display:inline-block"> Giữ đăng nhập 12 giờ trên máy này</label>
+      <div class="mut" style="font-size:.72rem;margin-top:4px">Chỉ bật trên điện thoại của riêng bạn.</div>
       <p class="err">${esc(msg||'')}</p>
       <button class="cta" onclick="doLogin()">Đăng nhập</button>
     </div>
@@ -444,15 +457,29 @@ function viewLogin(msg){
 }
 
 async function doLogin(){
-  const c=$('#c').value.trim().toUpperCase(),p=$('#p').value;
+  const c=$('#c').value.trim().toUpperCase(),p=$('#p').value,k=$('#keep');
   const r=await rpc('login',{p_code:c,p_pin:p});
   if(!r.ok)return viewLogin(r.msg);
-  S.code=c;S.pin=p;S.me=r;r.must_change?viewChange():load();
+  S.code=c;S.pin=p;S.me=r;S.keep=!!(k&&k.checked);
+  if(r.must_change){clearKeep();viewChange()}
+  else{if(S.keep)saveKeep();else clearKeep();load()}
+}
+async function autoLogin(){
+  const k=loadKeep();
+  if(!k)return viewLogin();
+  app.innerHTML='<div class="lg"><p class="mut">Đang đăng nhập...</p></div>';
+  const r=await rpc('login',{p_code:k.c,p_pin:k.p});
+  if(!r.ok){
+    if(r.msg==='Không kết nối được mạng')return viewLogin(r.msg);
+    clearKeep();return viewLogin('Phiên đăng nhập cũ không còn dùng được, hãy đăng nhập lại');
+  }
+  S.code=k.c;S.pin=k.p;S.me=r;S.keep=true;
+  r.must_change?viewChange():load();
 }
 
-function logout(){
+function logout(){clearKeep();
   clearInterval(S.timer);
-  S={code:'',pin:'',me:null,data:null,view:'board',timer:null,areas:[],areasOk:false,filter:'',group:'duty',locked:[],ovDay:'',phones:{},sw:{incoming:[],mine:[],notices:[],can_cancel:false},seen:{},q:'',mySched:[],people:[],autoTb:{}};
+  S={code:'',pin:'',me:null,data:null,view:'board',timer:null,areas:[],areasOk:false,filter:'',group:'duty',locked:[],ovDay:'',phones:{},sw:{incoming:[],mine:[],notices:[],can_cancel:false},seen:{},q:'',mySched:[],people:[],autoTb:{},keep:false};
   closeM();
   viewLogin();
 }
@@ -479,7 +506,7 @@ async function doChange(){
   if(a!==b)return viewChange('Hai lần nhập chưa khớp');
   const r=await rpc('change_pin',{...auth(),p_new:a});
   if(!r.ok)return viewChange(r.msg);
-  S.pin=a;S.me.must_change=false;toast('Đã đổi PIN');load();
+  S.pin=a;S.me.must_change=false;if(S.keep)saveKeep();toast('Đã đổi PIN');load();
 }
 
 async function load(){
@@ -537,7 +564,7 @@ function setF(k){S.filter=S.filter===k?'':k;viewBoard()}
 function setG(k){S.group=k;viewBoard()}
 
 function item(r){
-  const d=S.data,can=r.code===d.code||d.role==='tb',nu=r.st===NU,tel=r.code!==d.code?(S.phones[r.code]||''):'';
+  const d=S.data,can=r.code===d.code||d.role==='tb',nu=r.st===NU&&!exempt(r),tel=r.code!==d.code?(S.phones[r.code]||''):'';
   return `
     <div class="item ${nu?'nu':''}" data-s="${esc(norm(r.label+' '+r.code))}">
       <div class="av" style="background:${col(r.st)}">${esc(ini(r.label))}</div>
@@ -566,9 +593,9 @@ function item(r){
 function viewBoard(){
   S.view='board';
   const d=S.data, rows=d.rows, cnt={}, f=S.filter;
-  const me=rows.find(r=>r.code===d.code), nu=rows.filter(r=>r.st===NU);
-  rows.forEach(r=>cnt[r.st]=(cnt[r.st]||0)+1);
-  const doneCount = rows.length - nu.length;
+  const me=rows.find(r=>r.code===d.code), nu=rows.filter(r=>r.st===NU&&!exempt(r)), cr=rows.filter(r=>!exempt(r));
+  rows.forEach(r=>{if(r.st===NU&&exempt(r))return;cnt[r.st]=(cnt[r.st]||0)+1});
+  const doneCount = cr.length - nu.length;
 
   let h = renderHeader() + renderNav();
 
@@ -590,7 +617,7 @@ function viewBoard(){
       <div class="val">${rows.length}</div>
       <div class="badge-pill">Ngày trực: ${fmt(d.day)}</div>
     </div>
-    ${renderDonut(doneCount, rows.length)}
+    ${renderDonut(doneCount, cr.length)}
     
     <div class="stat-cards-grid">
       ${Object.keys(cnt).slice(0,6).map(k=>`
@@ -659,7 +686,7 @@ async function shareText(msg,okm){
   try{await navigator.clipboard.writeText(msg);toast(okm||'Đã chép, dán vào Signet')}catch(e){toast('Hãy tự chép nội dung vào Signet')}
 }
 function report(){
-  const d=S.data,rows=d.rows,nu=rows.filter(r=>r.st===NU).length;
+  const d=S.data,rows=d.rows,nu=rows.filter(r=>r.st===NU&&!exempt(r)).length;
   let m=`BÁO CÁO QUÂN SỐ TRỰC ${fmt(d.day)} (lúc ${nowT()})\nTổng: ${rows.length} người, chưa khai báo: ${nu}.`;
   ['CH','TB','TC'].forEach(k=>{const L=rows.filter(r=>r.duty===k);if(L.length)m+=`\n${DUTY[k]} (${L.length}):`+L.map(r=>`\n- ${r.label} (${r.code}): ${r.st}${r.area?' - '+r.area:''}`).join('')});
   shareText(m,'Đã chép báo cáo, dán vào Signet');
@@ -764,8 +791,8 @@ async function submitSwap(){
   if(!r.ok)return $('#swe').textContent=r.msg;
   const p=S.people.find(x=>x.code===f.to),me=S.data.label;
   S.lastMsg=f.kind==='DV'?`[Đổi vai ${fmt(f.day)}] ${me} chuyển sang trực chiến, ${p.label} sang trực ban.`
-    :f.kind==='NC'?`[Đổi trực] ${me} đề nghị ${p.label} nhận ca trực ${fmt(f.day)}. Vui lòng mở Bảng điều phối để trả lời.`
-    :`[Đổi trực] ${me} đề nghị đổi ca ${fmt(f.day)} lấy ca ${fmt(f.dayTo)} của ${p.label}. Vui lòng mở Bảng điều phối để trả lời.`;
+    :f.kind==='NC'?`[Đổi trực] ${me} đề nghị ${p.label} nhận ca trực ${fmt(f.day)}. Vui lòng mở Bảng điều phối để trả lời.${lnk()}`
+    :`[Đổi trực] ${me} đề nghị đổi ca ${fmt(f.day)} lấy ca ${fmt(f.dayTo)} của ${p.label}. Vui lòng mở Bảng điều phối để trả lời.${lnk()}`;
   S.phonesStale=1;
   $('#modal').innerHTML=`<div class="ov"><div class="card"><h2>${f.kind==='DV'?'Đã đổi vai':'Đã gửi yêu cầu'}</h2><p class="mut">${f.kind==='DV'?'Thay đổi có hiệu lực ngay.':'Người nhận sẽ thấy thông báo khi mở ứng dụng.'} Nên nhắn thêm qua Signet cho chắc.</p><div class="act"><button style="flex:1" onclick="shareText(S.lastMsg)">Báo qua Signet</button><button class="sec" onclick="closeM()">Đóng</button></div></div></div>`;
   load();
@@ -775,10 +802,35 @@ function viewStats(){
   S.view='stats';
   const iso=x=>new Date(x.getTime()-x.getTimezoneOffset()*6e4).toISOString().slice(0,10),t=new Date();
   if(!S.stf)S.stf={from:iso(new Date(t.getFullYear(),t.getMonth(),1)),to:iso(t)};
-  app.innerHTML=renderHeader()+renderNav()+`<div class="card"><h2>Thống kê</h2><p class="mut">Tải bảng từng ca trực: giờ khai báo đầu tiên, giờ cập nhật cuối, số lần đổi trạng thái. Giờ chỉ có từ ngày chạy SQL ghi nhận; các ngày trước đó để trống.</p>
+  app.innerHTML=renderHeader()+renderNav()+`<div class="card"><h2>Thống kê</h2><p class="mut">Xem tỷ lệ khai báo ngay trên màn hình, hoặc tải bảng CSV từng ca (giờ khai báo đầu tiên, giờ cập nhật cuối, số lần đổi trạng thái). Giờ chỉ có từ ngày chạy SQL ghi nhận; các ngày trước đó để trống.</p>
     <label class="mut">Từ ngày</label><input type="date" value="${S.stf.from}" onchange="S.stf.from=this.value">
     <label class="mut" style="margin-top:8px;display:block">Đến ngày</label><input type="date" value="${S.stf.to}" onchange="S.stf.to=this.value">
-    <p class="err" id="sfe"></p><button style="width:100%" onclick="exportStats()">Tải bảng CSV</button></div>`;
+    <p class="err" id="sfe"></p>
+    <div class="act"><button style="flex:1" onclick="loadStats()">Xem bảng</button><button class="sec" style="flex:1" onclick="exportStats()">Tải CSV</button></div></div><div id="st_out"></div>`;
+  statsOut();
+}
+async function loadStats(){
+  const e=$('#sfe');e.textContent='';
+  const r=await rpc('stats_range',{...auth(),p_from:S.stf.from,p_to:S.stf.to});
+  if(!r.ok)return e.textContent=r.msg;
+  S.stRows=r.rows;S.stRange={from:S.stf.from,to:S.stf.to};S.stTab=S.stTab||'day';
+  statsOut();
+}
+function statsOut(){
+  const el=$('#st_out');if(!el||!S.stRows)return;
+  const P=S.stTab==='person',today=S.data.day;
+  const L=S.stRows.filter(x=>x.day<=today&&!exempt(x));
+  if(!L.length){el.innerHTML='<div class="card"><p class="mut">Không có ca trực nào trong khoảng này (các ngày chưa tới không được tính).</p></div>';return}
+  const pc=(a,b)=>b?Math.round(100*a/b):0,tc=v=>v>=80?'#10B981':v>=50?'#F59E0B':'#EF4444';
+  const G={};
+  L.forEach(x=>{const k=P?x.code:x.day,g=G[k]||(G[k]={k,label:x.label,n:0,d:0});g.n++;if(x.st)g.d++});
+  const A=Object.values(G).sort(P?(a,b)=>pc(a.d,a.n)-pc(b.d,b.n)||(a.k<b.k?-1:1):(a,b)=>a.k<b.k?1:-1);
+  const done=L.filter(x=>x.st).length,p=pc(done,L.length);
+  el.innerHTML=`<div class="card"><div class="mut" style="font-weight:700">Tỷ lệ khai báo</div>
+    <div style="font-size:2.2rem;font-weight:800;line-height:1.1;color:${tc(p)}">${p}%</div>
+    <div class="mut">${done}/${L.length} lượt của cán bộ trực ban và trực chiến, từ ${fmt(S.stRange.from)} đến ${fmt(S.stRange.to)}.</div></div>
+  <div class="seg"><button class="${P?'':'on'}" onclick="S.stTab='day';statsOut()">Theo ngày</button><button class="${P?'on':''}" onclick="S.stTab='person';statsOut()">Theo người</button></div>
+  <div class="card">${A.map((g,i)=>{const q=pc(g.d,g.n);return `<div style="padding:8px 0;${i?'border-top:1px solid var(--border)':''}"><div style="display:flex;justify-content:space-between;gap:8px;align-items:baseline"><b style="font-size:.86rem">${P?esc(g.label)+' <span class="mut">'+esc(g.k)+'</span>':DOW[new Date(g.k+'T00:00:00Z').getUTCDay()]+' '+fmt(g.k)}</b><span style="font-weight:700;font-size:.82rem;white-space:nowrap">${g.d}/${g.n} ca · ${q}%</span></div><div class="pbar"><i style="width:${q}%;background:${tc(q)}"></i></div></div>`}).join('')}</div>`;
 }
 async function exportStats(){
   const r=await rpc('stats_range',{...auth(),p_from:S.stf.from,p_to:S.stf.to});
@@ -865,11 +917,11 @@ async function sendProof(){
 }
 
 async function nudge(){
-  const d=S.data,rows=d.rows,nu=rows.filter(r=>r.st===NU),cnt={};
+  const d=S.data,rows=d.rows,nu=rows.filter(r=>r.st===NU&&!exempt(r)),cr=rows.filter(r=>!exempt(r)),cnt={};
   rows.forEach(r=>{if(r.st!==NU)cnt[r.st]=(cnt[r.st]||0)+1});
   const sum=Object.keys(cnt).map(k=>k+' '+cnt[k]).join(', ')||'chưa có ai khai báo';
-  let msg=`[Quân số trực ${fmt(d.day)}] Ca trực ${rows.length} người, đã khai báo ${rows.length-nu.length}/${rows.length}.\nTình hình: ${sum}.`;
-  if(nu.length)msg+=`\nChưa khai báo (${nu.length}): ${nu.map(r=>r.label+' ('+r.code+')').join(', ')}.\nĐề nghị các đồng chí cập nhật trạng thái trên Bảng điều phối.`;
+  let msg=`[Quân số trực ${fmt(d.day)}] Ca trực ${rows.length} người, đã khai báo ${cr.length-nu.length}/${cr.length}.\nTình hình: ${sum}.`;
+  if(nu.length)msg+=`\nChưa khai báo (${nu.length}): ${nu.map(r=>r.label+' ('+r.code+')').join(', ')}.\nĐề nghị các đồng chí cập nhật trạng thái trên Bảng điều phối.`;msg+=lnk();
   if(navigator.share){try{await navigator.share({text:msg});return}catch(e){if(e.name==='AbortError')return}}
   try{await navigator.clipboard.writeText(msg);toast('Đã chép tin nhắc, dán vào nhóm Signet')}catch(e){toast('Hãy chép tin nhắc vào nhóm Signet')}
 }
@@ -894,8 +946,8 @@ async function viewOverview(day){
   if(!r.rows.length){
     h += `<div class="card"><p class="mut">Ngày này chưa có lịch trực.</p></div>`;
   } else {
-    const done = r.rows.filter(x=>x.st).length;
-    h += `<div class="card"><b>Danh sách có ca (${r.rows.length})</b> · Khai báo ${done}/${r.rows.length}</div>`;
+    const cr=r.rows.filter(x=>!exempt(x)),done=cr.filter(x=>x.st).length;
+    h += `<div class="card"><b>Danh sách có ca (${r.rows.length})</b> · Khai báo ${done}/${cr.length}</div>`;
     h += r.rows.map(x=>`
       <div class="item">
         <div class="av" style="background:${col(x.st||NU)}">${esc(ini(x.label))}</div>
@@ -1112,7 +1164,7 @@ const DOW=['CN','T2','T3','T4','T5','T6','T7'];
 const offHrs=()=>!!(S.off&&S.off.in_hours);
 function offAlert(){
   if(!S.off||!S.off.all||!offHrs())return '';
-  const n=S.off.rows.filter(r=>!r.on_duty&&!r.st).length;
+  const n=S.off.rows.filter(r=>!r.on_duty&&!r.st&&!exempt(r)).length;
   return n?`<div class="alert"><span>Toàn cơ quan: ${n} người ngoài ca chưa khai báo.</span><button class="sm pill" onclick="go('org')">Xem</button></div>`:'';
 }
 function offSelf(){
@@ -1124,7 +1176,7 @@ function offSelf(){
     <div class="mut" style="margin-top:12px;text-align:center">Địa bàn hiện tại: <b>${m.area?esc(m.area):'Chưa chọn'}</b> · <a href="#" onclick="editOrg('${esc(m.code)}');return false">Đổi địa bàn</a></div></div>`;
 }
 function orgItem(r){
-  const d=S.data,counted=r.on_duty||offHrs(),st=r.st||NU,tel=r.code!==d.code?(S.phones[r.code]||''):'',can=r.code===d.code||d.role==='tb';
+  const d=S.data,counted=(r.on_duty||offHrs())&&!exempt(r),st=r.st||NU,tel=r.code!==d.code?(S.phones[r.code]||''):'',can=r.code===d.code||d.role==='tb';
   return `<div class="item ${!r.st&&counted?'nu':''}" data-s="${esc(norm(r.label+' '+r.code))}">
     <div class="av" style="background:${col(st)}">${esc(ini(r.label))}</div>
     <div class="mid"><b>${esc(r.label)} ${r.code===d.code?'<span class="me">Bạn</span>':''}</b>
@@ -1140,7 +1192,7 @@ function viewOrg(){
   S.view='org';
   const o=S.off;let h=renderHeader()+renderNav();
   if(!o||!o.all){app.innerHTML=h+`<div class="card"><p class="mut">Bạn chưa xem được toàn cơ quan. Nếu vừa được phân công trực ban hôm nay, hãy bấm Làm mới. Nếu chưa thấy, có thể chưa chạy SQL đợt 1 trên Supabase.</p></div>`;return}
-  const hrs=o.in_hours,rows=o.rows,counted=rows.filter(r=>r.on_duty||hrs),need=counted.filter(r=>!r.st);
+  const hrs=o.in_hours,rows=o.rows,counted=rows.filter(r=>(r.on_duty||hrs)&&!exempt(r)),need=counted.filter(r=>!r.st);
   h+=`<div class="card"><h2>Toàn cơ quan: ${fmt(o.day)}</h2>
     <div style="font-size:1.6rem;font-weight:800">${counted.length-need.length}/${counted.length} <span class="mut">đã khai báo</span></div>
     <p class="mut" style="margin:6px 0 0">${hrs?'Đang trong giờ hành chính.':'Ngoài giờ hành chính (07:00 đến 11:30, 13:30 đến 17:00, thứ 2 đến thứ 6): người không trực chưa bị tính là chưa khai báo.'}</p></div>`;
@@ -1152,8 +1204,8 @@ function viewOrg(){
   app.innerHTML=h;if(S.q)applyQ();
 }
 function offNudge(){
-  const o=S.off,n=o.rows.filter(r=>!r.st&&(r.on_duty||o.in_hours));
-  shareText(`[Nhắc ${fmt(o.day)}] Các đồng chí chưa cập nhật trạng thái: ${n.map(r=>r.label+' ('+r.code+')').join(', ')}. Vui lòng cập nhật trên Bảng điều phối.`,'Đã chép lời nhắc, dán vào Signet');
+  const o=S.off,n=o.rows.filter(r=>!r.st&&(r.on_duty||o.in_hours)&&!exempt(r));
+  shareText(`[Nhắc ${fmt(o.day)}] Các đồng chí chưa cập nhật trạng thái: ${n.map(r=>r.label+' ('+r.code+')').join(', ')}. Vui lòng cập nhật trên Bảng điều phối.${lnk()}`,'Đã chép lời nhắc, dán vào Signet');
 }
 function editOrg(code){
   const r=S.off.rows.find(x=>x.code===code);
@@ -1320,5 +1372,5 @@ async function renameTeam(id){
   toast('Đã đổi tên tổ');viewAdmin();
 }
 
-viewLogin();
+autoLogin();
 </script></body></html>
